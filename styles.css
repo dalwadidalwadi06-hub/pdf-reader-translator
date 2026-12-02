@@ -18,3 +18,14 @@
 .ocr-text-layer .ocr-word{position:absolute;display:block;color:transparent!important;background:transparent;white-space:pre;overflow:visible;cursor:text;user-select:text;-webkit-user-select:text;-webkit-touch-callout:default;transform:none}
 .ocr-text-layer .ocr-word::selection{background:rgba(40,110,230,.34)}
 .compatibility-layer{pointer-events:auto}
+
+/* v1.4.1: precise OCR word hit-testing */
+.ocr-text-layer .ocr-word{
+  box-sizing:border-box;
+  white-space:nowrap!important;
+  overflow:visible!important;
+  transform:none!important;
+  letter-spacing:normal!important;
+  word-spacing:normal!important;
+  pointer-events:auto;
+}

@@ -93,9 +93,26 @@ document.addEventListener("selectionchange",()=>{
  clearTimeout(selectionDebounce);
  selectionDebounce=setTimeout(readCurrentSelection,180);
 });
-document.addEventListener("mouseup",()=>{
+let mouseDownPoint=null;
+document.addEventListener("mousedown",e=>{
+ mouseDownPoint={x:e.clientX,y:e.clientY,time:Date.now()};
+});
+document.addEventListener("mouseup",e=>{
  if(activeTouch)return;
- setTimeout(readCurrentSelection,40);
+ const start=mouseDownPoint;mouseDownPoint=null;
+ const moved=start?Math.hypot(e.clientX-start.x,e.clientY-start.y):999;
+ const target=document.elementFromPoint(e.clientX,e.clientY);
+ const ocrWord=target?.closest?.(".ocr-word");
+ // On OCR pages, a simple click must select only the word under the pointer.
+ // Do not reuse a previous browser selection or allow a whole-line selection.
+ if(ocrWord && moved<6 && start && Date.now()-start.time<700){
+   const exact=document.createRange();exact.selectNodeContents(ocrWord);
+   const sel=window.getSelection();sel?.removeAllRanges();sel?.addRange(exact);
+   commitSelection(exact,ocrWord.textContent||"");
+   suppressSelectionChangeUntil=Date.now()+500;
+   return;
+ }
+ setTimeout(readCurrentSelection,80);
 });
 function caretRangeAtPoint(x,y){
  let range=null;
@@ -106,12 +123,21 @@ function caretRangeAtPoint(x,y){
  return range&&rangeIsInPdf(range)?range:null;
 }
 function wordRangeAtPoint(x,y){
+ // OCR compatibility layer provides one positioned span per recognized word.
+ // Hit-test that exact box first; caret APIs can otherwise return a neighboring
+ // word or a stale offset on iPad Safari.
+ const hit=document.elementFromPoint(x,y);
+ const ocrWord=hit?.closest?.(".ocr-word");
+ if(ocrWord){
+   const exact=document.createRange();exact.selectNodeContents(ocrWord);
+   return exact;
+ }
  const caret=caretRangeAtPoint(x,y);if(!caret)return null;
  const node=caret.startContainer;
  if(node.nodeType!==Node.TEXT_NODE)return null;
  const value=node.textContent||"";if(!value.length)return null;
  let offset=Math.min(caret.startOffset,value.length-1);
- const isWord=ch=>/[\p{L}\p{N}_'-]/u.test(ch);
+ const isWord=ch=>/[\\p{L}\\p{N}_'-]/u.test(ch);
  if(!isWord(value[offset])&&offset>0&&isWord(value[offset-1]))offset--;
  if(!isWord(value[offset]))return null;
  let a=offset,b=offset+1;
