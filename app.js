@@ -2,7 +2,8 @@
 if(!window.pdfjsLib){alert("PDF.js tidak berhasil dimuat. Periksa koneksi internet lalu muat ulang halaman.");}
 else pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 const $=id=>document.getElementById(id);
-const defaults={source:"en",target:"id",provider:"mymemory"};
+const defaults={source:"en",target:"id",provider:"mymemory",readerMode:"hybrid",ocrLanguages:"eng+ind"};
+let ocrWorkerPromise=null;
 let pdfDoc=null,currentPage=1,scale=1.2,fileKey="",selectedText="",translatedText="",requestId=0,translateTimer=null,lastSelection="";
 const loadObj=(key,def)=>{try{return JSON.parse(localStorage.getItem(key)||"null")??def}catch{return def}};
 const saveObj=(key,val)=>localStorage.setItem(key,JSON.stringify(val));
@@ -17,16 +18,56 @@ async function openFile(file){
  const last=loadObj("pdftr-lastpages",{});currentPage=Math.min(Math.max(1,last[fileKey]||1),pdfDoc.numPages);await renderPage(currentPage);
  }catch(e){console.error(e);alert("PDF tidak dapat dibuka. Coba file PDF lain.");}
 }
+
+async function getOcrWorker(language){
+ const lang=language||settings().ocrLanguages||"eng+ind";
+ if(!window.Tesseract)throw new Error("Mesin OCR belum dimuat. Periksa koneksi internet.");
+ if(!ocrWorkerPromise){
+   ocrWorkerPromise=Tesseract.createWorker(lang,1,{logger:m=>{
+     if(m.status==="recognizing text"){
+       const p=$("ocrProgress");if(p){p.hidden=false;p.value=m.progress||0;}
+     }
+   }});
+ }
+ return ocrWorkerPromise;
+}
 async function renderPage(n,forceOcr=false){
  if(!pdfDoc)return;currentPage=n;
  const page=await pdfDoc.getPage(n),viewport=page.getViewport({scale});
  const wrap=document.createElement("div");wrap.className="page-wrap";wrap.style.width=viewport.width+"px";
  const canvas=document.createElement("canvas");canvas.className="page-canvas";canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);canvas.style.width=viewport.width+"px";canvas.style.height=viewport.height+"px";wrap.appendChild(canvas);
- const layer=document.createElement("div");layer.className="textLayer";layer.style.width=viewport.width+"px";layer.style.height=viewport.height+"px";wrap.appendChild(layer);
+ const layer=document.createElement("div");layer.className="textLayer compatibility-layer";layer.style.width=viewport.width+"px";layer.style.height=viewport.height+"px";wrap.appendChild(layer);
  $("pages").replaceChildren(wrap);await page.render({canvasContext:canvas.getContext("2d"),viewport}).promise;
  const content=await page.getTextContent();
- if(typeof pdfjsLib.renderTextLayer==="function"){const task=pdfjsLib.renderTextLayer({textContent:content,container:layer,viewport,textDivs:[]});await task.promise;}
- else {for(const item of content.items){if(!item.str)continue;const tx=pdfjsLib.Util.transform(viewport.transform,item.transform);const span=document.createElement("span");span.textContent=item.str;span.style.left=tx[4]+"px";span.style.top=(tx[5]-Math.abs(tx[3]||tx[0])*.8)+"px";span.style.fontSize=Math.max(1,Math.hypot(tx[2],tx[3]))+"px";layer.appendChild(span);}}
+ const chars=(content.items||[]).reduce((a,x)=>a+(x.str||"").trim().length,0);
+ const mode=settings().readerMode||"hybrid";
+ const useOcr=forceOcr||mode==="ocr"||(mode==="hybrid"&&chars<25);
+ if(useOcr){
+   status("Mengenali teks halaman dengan OCR…");
+   try{
+     const ocrScale=Math.max(2,scale*1.7),ov=page.getViewport({scale:ocrScale});
+     const oc=document.createElement("canvas");oc.width=Math.ceil(ov.width);oc.height=Math.ceil(ov.height);
+     await page.render({canvasContext:oc.getContext("2d"),viewport:ov}).promise;
+     const worker=await getOcrWorker();
+     const result=await worker.recognize(oc);
+     const ratio=viewport.width/oc.width;
+     for(const w of (result.data.words||[])){
+       const txt=(w.text||"").trim(),b=w.bbox;if(!txt||!b||!/[\p{L}\p{N}]/u.test(txt))continue;
+       const span=document.createElement("span");span.className="ocr-word";span.textContent=txt;
+       span.style.left=(b.x0*ratio)+"px";span.style.top=(b.y0*ratio)+"px";
+       span.style.width=Math.max(2,(b.x1-b.x0)*ratio)+"px";span.style.height=Math.max(8,(b.y1-b.y0)*ratio)+"px";
+       span.style.fontSize=Math.max(8,(b.y1-b.y0)*ratio*.8)+"px";layer.appendChild(span);
+     }
+     status(`OCR halaman ${n} selesai.`);
+   }catch(e){console.error(e);status("OCR gagal: "+e.message);}
+ }else{
+   if(typeof pdfjsLib.renderTextLayer==="function"){
+     const task=pdfjsLib.renderTextLayer({textContent:content,container:layer,viewport,textDivs:[]});await task.promise;
+   }else{
+     for(const item of content.items){if(!item.str)continue;const tx=pdfjsLib.Util.transform(viewport.transform,item.transform);const span=document.createElement("span");span.textContent=item.str;span.style.left=tx[4]+"px";span.style.top=(tx[5]-Math.abs(tx[3]||tx[0])*.8)+"px";span.style.fontSize=Math.max(1,Math.hypot(tx[2],tx[3]))+"px";layer.appendChild(span);}
+   }
+   status(`Halaman dibaca dengan teks PDF (${chars} karakter).`);
+ }
  updatePager();const last=loadObj("pdftr-lastpages",{});last[fileKey]=currentPage;saveObj("pdftr-lastpages",last);
 }
 $("fileInput").addEventListener("change",e=>openFile(e.target.files[0]));$("welcomeFile").addEventListener("change",e=>openFile(e.target.files[0]));
@@ -137,7 +178,7 @@ function wordRangeAtPoint(x,y){
  if(node.nodeType!==Node.TEXT_NODE)return null;
  const value=node.textContent||"";if(!value.length)return null;
  let offset=Math.min(caret.startOffset,value.length-1);
- const isWord=ch=>/[\\p{L}\\p{N}_'-]/u.test(ch);
+ const isWord=ch=>/[\p{L}\p{N}_'-]/u.test(ch);
  if(!isWord(value[offset])&&offset>0&&isWord(value[offset-1]))offset--;
  if(!isWord(value[offset]))return null;
  let a=offset,b=offset+1;
@@ -217,20 +258,115 @@ function renderHistory(){const root=$("historyList");root.replaceChildren();cons
 $("clearHistory").addEventListener("click",()=>{if(confirm("Hapus seluruh riwayat?")){saveObj("pdftr-history",[]);renderHistory();}});
 $("saveSettings").addEventListener("click",()=>{
  const old=settings();
- const next={source:$("source").value,target:$("target").value,provider:$("provider").value,readerMode:$("readerMode").value,ocrLanguages:$("ocrLanguages").value};
+ const next={source:$("source").value,target:$("target").value,provider:$("provider").value,readerMode:$("readerMode")?.value||"hybrid",ocrLanguages:$("ocrLanguages")?.value||"eng+ind"};
  saveObj("pdftr-settings",next);
  if(old.ocrLanguages!==next.ocrLanguages)ocrWorkerPromise=null;
- status("Pengaturan tersimpan. Mode pembacaan akan digunakan saat halaman berikutnya dimuat.");
+ status("Pengaturan tersimpan.");
  if(pdfDoc)renderPage(currentPage);
 });
 $("ocrCurrentPage").addEventListener("click",()=>{
  if(!pdfDoc){status("Buka PDF terlebih dahulu.");return;}
  renderPage(currentPage,true);
 });
+
+let cloneWorker=null,cloneWorkerLanguage="",cloneCancelled=false,cloneResultBytes=null,cloneObjectUrl=null;
+$("cloneFile").addEventListener("change",e=>{$("startClone").disabled=!e.target.files?.[0];$("cloneDownload").hidden=true;$("openClone").hidden=true;$("cloneStatus").textContent=e.target.files?.[0]?.name||"Pilih PDF untuk memulai.";});
+$("cancelClone").addEventListener("click",()=>{cloneCancelled=true;$("cloneStatus").textContent="Pembatalan diminta. Menyelesaikan halaman yang sedang diproses…";});
+function canvasJpegBytes(canvas,quality){
+ return new Promise((resolve,reject)=>canvas.toBlob(async blob=>{
+   if(!blob){reject(new Error("Gagal membuat gambar halaman."));return;}
+   try{resolve(new Uint8Array(await blob.arrayBuffer()));}catch(e){reject(e);}
+ },"image/jpeg",quality));
+}
+async function startPdfClone(){
+ const file=$("cloneFile").files?.[0];if(!file)return;
+ if(!window.PDFLib||!window.Tesseract){alert("Mesin PDF/OCR belum dimuat. Periksa internet lalu muat ulang.");return;}
+ const {PDFDocument,StandardFonts}=PDFLib;
+ const language=$("cloneLang").value,quality=$("cloneQuality").value;
+ const rasterScale=quality==="high"?2.0:1.5,jpegQuality=quality==="high"?.92:.86;
+ $("startClone").disabled=true;$("cancelClone").hidden=false;$("cloneProgress").hidden=false;$("cloneProgress").value=0;
+ $("cloneDownload").hidden=true;$("openClone").hidden=true;cloneCancelled=false;cloneResultBytes=null;
+ if(cloneObjectUrl){URL.revokeObjectURL(cloneObjectUrl);cloneObjectUrl=null;}
+ let sourceDoc=null,outDoc=null;
+ try{
+   const sourceBytes=await file.arrayBuffer();
+   sourceDoc=await pdfjsLib.getDocument({data:sourceBytes.slice(0)}).promise;
+   outDoc=await PDFDocument.create();
+   outDoc.setTitle(file.name.replace(/\.pdf$/i,"")+" — PDF Digital OCR");
+   outDoc.setSubject("Searchable PDF generated with OCR; original page appearance preserved.");
+   const font=await outDoc.embedFont(StandardFonts.Helvetica);
+   const total=sourceDoc.numPages;
+   if(cloneWorker && cloneWorkerLanguage!==language){await cloneWorker.terminate();cloneWorker=null;}
+   if(!cloneWorker){cloneWorker=await Tesseract.createWorker(language,1,{logger:m=>{
+     if(m.status==="recognizing text"){
+       const p=$("cloneProgress");if(p&&total){const fraction=(clonePageIndex+(m.progress||0))/total;p.value=fraction;}
+     }
+   }});cloneWorkerLanguage=language;}
+   clonePageIndex=0;
+   for(let n=1;n<=total;n++){
+     if(cloneCancelled)break;
+     clonePageIndex=n-1;
+     $("cloneStatus").textContent=`Merender dan mengenali halaman ${n} dari ${total}…`;
+     const page=await sourceDoc.getPage(n),baseViewport=page.getViewport({scale:1}),vp=page.getViewport({scale:rasterScale});
+     const canvas=document.createElement("canvas");canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);
+     const ctx=canvas.getContext("2d",{willReadFrequently:true});
+     await page.render({canvasContext:ctx,viewport:vp}).promise;
+     const jpeg=await canvasJpegBytes(canvas,jpegQuality);
+     const result=await cloneWorker.recognize(canvas);
+     const words=result?.data?.words||[];
+     const outPage=outDoc.addPage([baseViewport.width,baseViewport.height]);
+     const image=await outDoc.embedJpg(jpeg);
+     outPage.drawImage(image,{x:0,y:0,width:baseViewport.width,height:baseViewport.height});
+     const ratio=baseViewport.width/canvas.width;
+     let accepted=0;
+     for(const w of words){
+       const text=(w.text||"").trim(),b=w.bbox;
+       if(!text||!b||!/[\p{L}\p{N}]/u.test(text))continue;
+       const h=Math.max(3,(b.y1-b.y0)*ratio);
+       const x=b.x0*ratio;
+       const y=baseViewport.height-b.y1*ratio+Math.max(0,h*.08);
+       const size=Math.max(3,h*.78);
+       try{outPage.drawText(text,{x,y,size,font,opacity:0});accepted++;}catch(err){console.warn("Skip OCR word",text,err);}
+     }
+     canvas.width=0;canvas.height=0;
+     $("cloneProgress").value=n/total;
+     $("cloneStatus").textContent=`Halaman ${n}/${total} selesai · ${accepted} kata dikenali.`;
+     await new Promise(resolve=>setTimeout(resolve,0));
+   }
+   if(cloneCancelled){
+     $("cloneStatus").textContent="Proses dibatalkan. PDF belum dibuat.";
+     return;
+   }
+   $("cloneStatus").textContent="Menyusun PDF digital baru…";
+   cloneResultBytes=await outDoc.save({useObjectStreams:true});
+   const outName=file.name.replace(/\.pdf$/i,"")+"_digital.pdf";
+   const blob=new Blob([cloneResultBytes],{type:"application/pdf"});
+   cloneObjectUrl=URL.createObjectURL(blob);
+   const link=$("cloneDownload");link.href=cloneObjectUrl;link.download=outName;link.textContent="Unduh "+outName;link.hidden=false;
+   $("openClone").hidden=false;
+   $("cloneStatus").textContent=`Selesai. PDF digital baru berisi ${total} halaman. Tampilan halaman dipertahankan sebagai gambar dan teks OCR ditambahkan sebagai lapisan transparan.`;
+ }catch(e){
+   console.error("PDF Clone error",e);
+   $("cloneStatus").textContent="Gagal membuat PDF: "+(e?.message||e);
+   alert("PDF Clone gagal: "+(e?.message||e));
+ }finally{
+   try{if(sourceDoc)await sourceDoc.destroy();}catch(e){}
+   $("startClone").disabled=!$("cloneFile").files?.[0];
+   $("cancelClone").hidden=true;$("cloneProgress").hidden=true;
+ }
+}
+let clonePageIndex=0;
+$("startClone").addEventListener("click",startPdfClone);
+$("openClone").addEventListener("click",()=>{
+ if(!cloneResultBytes)return;
+ const f=new File([cloneResultBytes],$("cloneDownload").download,{type:"application/pdf"});
+ openFile(f);
+ document.querySelector('[data-tab="translate"]').click();
+});
 function loadSettingsUI(){
  const s=settings();
  $("source").value=s.source;$("target").value=s.target;$("provider").value=s.provider;
- $("readerMode").value=s.readerMode||"hybrid";$("ocrLanguages").value=s.ocrLanguages||"eng+ind";
+ if($("readerMode"))$("readerMode").value=s.readerMode||"hybrid";if($("ocrLanguages"))$("ocrLanguages").value=s.ocrLanguages||"eng+ind";
 }
 loadSettingsUI();renderFavorites();renderHistory();
 if("serviceWorker" in navigator && location.protocol.startsWith("http"))window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));

@@ -1,10 +1,11 @@
 {
-  "name": "PDF Reader Translator",
-  "short_name": "PDF Translate",
+  "name": "PDF Reader Translator — PDF Clone OCR PRO",
+  "short_name": "PDF Reader OCR",
   "description": "Pembaca PDF dengan terjemahan otomatis, favorit, riwayat, dan pengucapan.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#eef1f6",
   "theme_color": "#2259d6",
-  "icons": []
+  "icons": [],
+  "version": "1.5.0"
 }

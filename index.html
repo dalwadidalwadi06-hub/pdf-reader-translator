@@ -21,7 +21,7 @@
   <div id="documentArea" class="document-area" hidden><div id="pages"></div></div>
  </main>
  <aside class="sidebar">
-  <nav class="tabs"><button class="tab active" data-tab="translate">Terjemahan</button><button class="tab" data-tab="favorites">Favorit</button><button class="tab" data-tab="history">Riwayat</button><button class="tab" data-tab="settings">Pengaturan</button></nav>
+  <nav class="tabs"><button class="tab active" data-tab="translate">Terjemahan</button><button class="tab" data-tab="favorites">Favorit</button><button class="tab" data-tab="history">Riwayat</button><button class="tab" data-tab="settings">Pengaturan</button><button class="tab" data-tab="clone">PDF Clone</button></nav>
   <section id="tab-translate" class="tab-panel">
    <div class="selection-label">Teks pilihan</div><div id="selectedText" class="selected-text">Pilih kata atau kalimat pada PDF.</div>
    <div class="translation-box"><div class="selection-label">Hasil terjemahan otomatis</div><div id="translationText" class="translation-text">Terjemahan akan muncul di sini.</div></div>
@@ -30,6 +30,30 @@
   </section>
   <section id="tab-favorites" class="tab-panel" hidden><h2>Kosakata favorit</h2><div id="favoritesList" class="saved-list"></div></section>
   <section id="tab-history" class="tab-panel" hidden><h2>Riwayat terjemahan</h2><button id="clearHistory" class="text-button">Hapus riwayat</button><div id="historyList" class="saved-list"></div></section>
+  <section id="tab-clone" class="tab-panel" hidden>
+   <h2>PDF Clone & OCR PRO</h2>
+   <p class="hint">Buat satu PDF digital baru dengan tampilan halaman tetap seperti aslinya dan lapisan teks OCR yang bisa dicari, disorot, disalin, serta diterjemahkan.</p>
+   <label for="cloneFile">Pilih PDF sumber</label>
+   <input id="cloneFile" type="file" accept="application/pdf,.pdf">
+   <label for="cloneLang">Bahasa OCR</label>
+   <select id="cloneLang">
+    <option value="eng">Inggris</option>
+    <option value="eng+ind">Inggris + Indonesia</option>
+    <option value="ind">Indonesia</option>
+   </select>
+   <label for="cloneQuality">Kualitas hasil</label>
+   <select id="cloneQuality">
+    <option value="high">Tinggi (lebih besar, OCR lebih teliti)</option>
+    <option value="balanced" selected>Seimbang (direkomendasikan)</option>
+   </select>
+   <button id="startClone" class="primary full" disabled>Buat PDF Digital Baru</button>
+   <button id="cancelClone" class="secondary full" hidden>Batalkan proses</button>
+   <progress id="cloneProgress" max="1" value="0" hidden></progress>
+   <div id="cloneStatus" class="status">Pilih PDF untuk memulai.</div>
+   <a id="cloneDownload" class="file-button full" hidden download>Unduh PDF digital baru</a>
+   <button id="openClone" class="secondary full" hidden>Buka hasil di pembaca</button>
+   <p class="hint">Pemrosesan berjalan di browser. Untuk menjaga tampilan, setiap halaman disimpan sebagai gambar asli hasil render, lalu teks OCR ditambahkan sebagai lapisan transparan. PDF besar memerlukan RAM dan waktu lebih banyak. Jangan tutup tab selama proses.</p>
+  </section>
   <section id="tab-settings" class="tab-panel" hidden>
    <h2>Bahasa & terjemahan</h2>
    <label for="source">Bahasa sumber</label><select id="source"><option value="en">Inggris</option><option value="id">Indonesia</option><option value="es">Spanyol</option><option value="fr">Prancis</option><option value="de">Jerman</option><option value="it">Italia</option><option value="pt">Portugis</option><option value="ru">Rusia</option><option value="ja">Jepang</option><option value="zh-CN">Mandarin</option></select>
@@ -64,5 +88,6 @@
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 <script src="app.js"></script>
 </body></html>
