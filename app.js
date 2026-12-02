@@ -32,13 +32,15 @@ async function renderPage(n){
 $("fileInput").addEventListener("change",e=>openFile(e.target.files[0]));$("welcomeFile").addEventListener("change",e=>openFile(e.target.files[0]));
 $("prevPage").addEventListener("click",()=>{if(currentPage>1)renderPage(currentPage-1)});$("nextPage").addEventListener("click",()=>{if(pdfDoc&&currentPage<pdfDoc.numPages)renderPage(currentPage+1)});
 $("zoomIn").addEventListener("click",()=>{if(pdfDoc){scale=Math.min(2.5,scale+.15);renderPage(currentPage)}});$("zoomOut").addEventListener("click",()=>{if(pdfDoc){scale=Math.max(.65,scale-.15);renderPage(currentPage)}});
+
 function selectedRange(){
  const sel=window.getSelection();
- if(!sel||!sel.toString().trim())return null;
- try{return sel.getRangeAt(0)}catch{return null}
+ if(!sel||!sel.toString().trim()||!sel.rangeCount)return null;
+ try{return sel.getRangeAt(0).cloneRange()}catch{return null}
 }
 function rangeIsInPdf(range){
- const node=range?.commonAncestorContainer;
+ if(!range)return false;
+ const node=range.commonAncestorContainer;
  const el=node?.nodeType===1?node:node?.parentElement;
  return !!el?.closest?.(".textLayer");
 }
@@ -53,71 +55,106 @@ function placePopup(range){
 function commitSelection(range,text){
  text=(text||"").replace(/\s+/g," ").trim();
  if(!range||!rangeIsInPdf(range)||!text)return;
- if(text.length>450){
-   clearTimeout(translateTimer);requestId++;
-   selectedText=text;$("selectedText").textContent="Pilihan terlalu panjang (lebih dari 450 karakter). Pilih satu kata atau kalimat yang lebih pendek.";
-   $("popupSelection").textContent="Pilihan terlalu panjang";$("popupTranslation").textContent="Silakan pilih bagian teks yang lebih pendek.";placePopup(range);return;
+ // Abaikan seleksi yang hanya berupa nomor halaman/tanda baca.
+ if(!/[\p{L}]/u.test(text)){
+   invalidateSelection("Pilih kata atau kalimat, bukan angka atau simbol.");
+   return;
  }
- // Selalu ambil pilihan terbaru; jangan gunakan teks pilihan lama yang tertinggal.
+ if(text.length>450){
+   invalidateSelection("Pilihan terlalu panjang. Pilih bagian yang lebih pendek.");
+   $("popupSelection").textContent="Pilihan terlalu panjang";
+   $("popupTranslation").textContent="Pilih satu kalimat atau bagian teks (maksimal 450 karakter).";
+   placePopup(range);return;
+ }
  selectedText=text;lastSelection=text;translatedText="";requestId++;
  $("selectedText").textContent=text;$("translationText").textContent="Terjemahan akan muncul di sini.";
  $("popupSelection").textContent=text;$("popupTranslation").textContent="Menerjemahkan…";
  $("speakBtn").disabled=true;$("copyBtn").disabled=true;$("favoriteBtn").disabled=true;
  placePopup(range);clearTimeout(translateTimer);
- const requestedText=text;
- translateTimer=setTimeout(()=>translateText(requestedText),500);
+ const requestedText=text, requestAtCommit=requestId;
+ translateTimer=setTimeout(()=>{if(requestAtCommit===requestId&&selectedText===requestedText)translateText(requestedText);},450);
+}
+function invalidateSelection(message){
+ clearTimeout(translateTimer);requestId++;selectedText="";translatedText="";
+ $("selectedText").textContent=message;$("translationText").textContent="Terjemahan akan muncul di sini.";
+ $("popupTranslation").textContent=message;
+ $("speakBtn").disabled=true;$("copyBtn").disabled=true;$("favoriteBtn").disabled=true;
 }
 function readCurrentSelection(){
  const range=selectedRange();const text=window.getSelection()?.toString()||"";
- if(range&&rangeIsInPdf(range))commitSelection(range,text);
+ if(range&&rangeIsInPdf(range)&&text.trim())commitSelection(range,text);
 }
 let selectionDebounce=null;
+let activeTouch=null;
+let suppressSelectionChangeUntil=0;
+// Mac/desktop: use the browser's final native text selection.
 document.addEventListener("selectionchange",()=>{
+ if(activeTouch||Date.now()<suppressSelectionChangeUntil)return;
  clearTimeout(selectionDebounce);
- selectionDebounce=setTimeout(readCurrentSelection,280);
+ selectionDebounce=setTimeout(readCurrentSelection,180);
 });
-document.addEventListener("mouseup",()=>setTimeout(readCurrentSelection,30));
-let touchStartPoint=null;
-document.addEventListener("touchstart",e=>{
- const t=e.changedTouches?.[0];touchStartPoint=t?{x:t.clientX,y:t.clientY,time:Date.now(),selection:String(window.getSelection()?.toString()||"")}:null;
- if(!$ ("selectionPopup").contains(e.target)&&!e.target.closest(".textLayer"))$("selectionPopup").hidden=true;
-},{passive:true});
-function wordRangeAtPoint(x,y){
+document.addEventListener("mouseup",()=>{
+ if(activeTouch)return;
+ setTimeout(readCurrentSelection,40);
+});
+function caretRangeAtPoint(x,y){
  let range=null;
- if(document.caretPositionFromPoint){const pos=document.caretPositionFromPoint(x,y);if(pos){range=document.createRange();range.setStart(pos.offsetNode,pos.offset);range.collapse(true);}}
- else if(document.caretRangeFromPoint){range=document.caretRangeFromPoint(x,y);}
- if(!range||!rangeIsInPdf(range))return null;
- const node=range.startContainer;
+ if(document.caretPositionFromPoint){
+   const pos=document.caretPositionFromPoint(x,y);
+   if(pos){range=document.createRange();range.setStart(pos.offsetNode,pos.offset);range.collapse(true);}
+ }else if(document.caretRangeFromPoint){range=document.caretRangeFromPoint(x,y);}
+ return range&&rangeIsInPdf(range)?range:null;
+}
+function wordRangeAtPoint(x,y){
+ const caret=caretRangeAtPoint(x,y);if(!caret)return null;
+ const node=caret.startContainer;
  if(node.nodeType!==Node.TEXT_NODE)return null;
- const value=node.textContent||"";let offset=range.startOffset;
- if(!value.length)return null;
- if(offset===value.length)offset=Math.max(0,offset-1);
+ const value=node.textContent||"";if(!value.length)return null;
+ let offset=Math.min(caret.startOffset,value.length-1);
  const isWord=ch=>/[\p{L}\p{N}_'-]/u.test(ch);
  if(!isWord(value[offset])&&offset>0&&isWord(value[offset-1]))offset--;
  if(!isWord(value[offset]))return null;
- let a=offset,b=offset+1;while(a>0&&isWord(value[a-1]))a--;while(b<value.length&&isWord(value[b]))b++;
- const word=document.createRange();word.setStart(node,a);word.setEnd(node,b);return word;
+ let a=offset,b=offset+1;
+ while(a>0&&isWord(value[a-1]))a--;
+ while(b<value.length&&isWord(value[b]))b++;
+ const word=document.createRange();word.setStart(node,a);word.setEnd(node,b);
+ return word.toString().trim()?word:null;
 }
-document.addEventListener("touchend",e=>{
- const touch=e.changedTouches?.[0];const point=touchStartPoint;touchStartPoint=null;
- // iPadOS perlu waktu menyelesaikan pemilihan teks/handle sentuh sebelum Selection dibaca.
- setTimeout(()=>{
-   const range=selectedRange();const text=window.getSelection()?.toString()||"";
-   if(range&&rangeIsInPdf(range)&&text.trim()&&text.trim()!==point?.selection.trim()){
-     commitSelection(range,text);return;
-   }
-   // Ketukan singkat pada kata: pilih satu kata di bawah jari sebagai bantuan untuk iPad.
-   if(point&&Date.now()-point.time<700&&touch){
-     const wordRange=wordRangeAtPoint(touch.clientX,touch.clientY);
-     if(wordRange){
-       const sel=window.getSelection();sel?.removeAllRanges();sel?.addRange(wordRange);
-       commitSelection(wordRange,wordRange.toString());
-     }
-   }
- },320);
+function pointInsidePdf(target){
+ return !!target?.closest?.(".textLayer");
+}
+document.addEventListener("touchstart",e=>{
+ const t=e.changedTouches?.[0];
+ activeTouch=t?{x:t.clientX,y:t.clientY,start:Date.now(),target:e.target}:null;
+ if(!$("selectionPopup").contains(e.target)&&!pointInsidePdf(e.target))$("selectionPopup").hidden=true;
 },{passive:true});
+document.addEventListener("touchend",e=>{
+ const touch=e.changedTouches?.[0], gesture=activeTouch;activeTouch=null;
+ if(!touch||!gesture)return;
+ const dx=touch.clientX-gesture.x,dy=touch.clientY-gesture.y;
+ const moved=Math.hypot(dx,dy);
+ const duration=Date.now()-gesture.start;
+ // Suppress late iPadOS selectionchange events from the same gesture.
+ suppressSelectionChangeUntil=Date.now()+900;
+ if(moved<14&&duration<500){
+   // Short tap: deliberately choose exactly one word under the finger,
+   // rather than reusing a stale native selection from a previous gesture.
+   const wordRange=wordRangeAtPoint(touch.clientX,touch.clientY);
+   if(wordRange){
+     const sel=window.getSelection();sel?.removeAllRanges();sel?.addRange(wordRange);
+     commitSelection(wordRange,wordRange.toString());
+   }
+   return;
+ }
+ // Long press / drag: wait for iPadOS to finish adjusting selection handles.
+ setTimeout(()=>{
+   const range=selectedRange(),text=window.getSelection()?.toString()||"";
+   if(range&&rangeIsInPdf(range)&&text.trim())commitSelection(range,text);
+ },420);
+},{passive:true});
+document.addEventListener("touchcancel",()=>{activeTouch=null;},{passive:true});
 document.addEventListener("mousedown",e=>{
- if(!$ ("selectionPopup").contains(e.target)&&!e.target.closest(".textLayer"))$("selectionPopup").hidden=true;
+ if(!$("selectionPopup").contains(e.target)&&!pointInsidePdf(e.target))$("selectionPopup").hidden=true;
 });
 $("popupOpenPanel").addEventListener("click",()=>{document.querySelector('[data-tab="translate"]').click();$("selectionPopup").hidden=true;});
 async function myMemory(text,s){

@@ -3,3 +3,8 @@
 /* Seleksi teks yang lebih stabil pada Safari/iPadOS */
 .textLayer,.textLayer span{ -webkit-user-select:text !important; user-select:text !important; -webkit-touch-callout:default; }
 .textLayer{ -webkit-tap-highlight-color:rgba(34,89,214,.12); }
+
+/* v1.2: selection ergonomics for desktop and iPad touch */
+.textLayer{user-select:text;-webkit-user-select:text;-webkit-touch-callout:default}
+.textLayer span{user-select:text;-webkit-user-select:text}
+.selection-popup,.selection-popup *{-webkit-user-select:text;user-select:text}
