@@ -32,25 +32,93 @@ async function renderPage(n){
 $("fileInput").addEventListener("change",e=>openFile(e.target.files[0]));$("welcomeFile").addEventListener("change",e=>openFile(e.target.files[0]));
 $("prevPage").addEventListener("click",()=>{if(currentPage>1)renderPage(currentPage-1)});$("nextPage").addEventListener("click",()=>{if(pdfDoc&&currentPage<pdfDoc.numPages)renderPage(currentPage+1)});
 $("zoomIn").addEventListener("click",()=>{if(pdfDoc){scale=Math.min(2.5,scale+.15);renderPage(currentPage)}});$("zoomOut").addEventListener("click",()=>{if(pdfDoc){scale=Math.max(.65,scale-.15);renderPage(currentPage)}});
-function selectedRange(){const sel=window.getSelection();if(!sel||!String(sel).trim())return null;try{return sel.getRangeAt(0)}catch{return null}}
+function selectedRange(){
+ const sel=window.getSelection();
+ if(!sel||!sel.toString().trim())return null;
+ try{return sel.getRangeAt(0)}catch{return null}
+}
+function rangeIsInPdf(range){
+ const node=range?.commonAncestorContainer;
+ const el=node?.nodeType===1?node:node?.parentElement;
+ return !!el?.closest?.(".textLayer");
+}
 function placePopup(range){
  const rect=range?.getBoundingClientRect();if(!rect)return;
  const pop=$("selectionPopup");pop.hidden=false;
- const left=Math.max(8,Math.min(rect.left+(rect.width/2)-145,window.innerWidth-318));
+ const width=Math.min(310,window.innerWidth-16);
+ const left=Math.max(8,Math.min(rect.left+(rect.width/2)-(width/2),window.innerWidth-width-8));
  let top=rect.top-160;if(top<8)top=Math.min(rect.bottom+12,window.innerHeight-180);
  pop.style.left=left+"px";pop.style.top=Math.max(8,top)+"px";
 }
-function onTextSelected(){
- const range=selectedRange();const text=String(window.getSelection()?.toString()||"").trim();
- if(!text||!range||text===lastSelection)return;
- lastSelection=text;selectedText=text;$("selectedText").textContent=text;$("popupSelection").textContent=text.length>180?text.slice(0,177)+"…":text;$("popupTranslation").textContent="Menerjemahkan…";placePopup(range);
- clearTimeout(translateTimer);translateTimer=setTimeout(()=>translateText(text),450);
+function commitSelection(range,text){
+ text=(text||"").replace(/\s+/g," ").trim();
+ if(!range||!rangeIsInPdf(range)||!text)return;
+ if(text.length>450){
+   clearTimeout(translateTimer);requestId++;
+   selectedText=text;$("selectedText").textContent="Pilihan terlalu panjang (lebih dari 450 karakter). Pilih satu kata atau kalimat yang lebih pendek.";
+   $("popupSelection").textContent="Pilihan terlalu panjang";$("popupTranslation").textContent="Silakan pilih bagian teks yang lebih pendek.";placePopup(range);return;
+ }
+ // Selalu ambil pilihan terbaru; jangan gunakan teks pilihan lama yang tertinggal.
+ selectedText=text;lastSelection=text;translatedText="";requestId++;
+ $("selectedText").textContent=text;$("translationText").textContent="Terjemahan akan muncul di sini.";
+ $("popupSelection").textContent=text;$("popupTranslation").textContent="Menerjemahkan…";
+ $("speakBtn").disabled=true;$("copyBtn").disabled=true;$("favoriteBtn").disabled=true;
+ placePopup(range);clearTimeout(translateTimer);
+ const requestedText=text;
+ translateTimer=setTimeout(()=>translateText(requestedText),500);
 }
-document.addEventListener("selectionchange",()=>{if(window.getSelection()?.toString().trim())onTextSelected();});
-document.addEventListener("mouseup",onTextSelected);
-document.addEventListener("touchend",()=>{setTimeout(onTextSelected,120);},{passive:true});
-document.addEventListener("mousedown",e=>{if(!$("selectionPopup").contains(e.target)&&!e.target.closest(".textLayer"))$("selectionPopup").hidden=true;});
-document.addEventListener("touchstart",e=>{if(!$("selectionPopup").contains(e.target)&&!e.target.closest(".textLayer")){$("selectionPopup").hidden=true;}},{passive:true});
+function readCurrentSelection(){
+ const range=selectedRange();const text=window.getSelection()?.toString()||"";
+ if(range&&rangeIsInPdf(range))commitSelection(range,text);
+}
+let selectionDebounce=null;
+document.addEventListener("selectionchange",()=>{
+ clearTimeout(selectionDebounce);
+ selectionDebounce=setTimeout(readCurrentSelection,280);
+});
+document.addEventListener("mouseup",()=>setTimeout(readCurrentSelection,30));
+let touchStartPoint=null;
+document.addEventListener("touchstart",e=>{
+ const t=e.changedTouches?.[0];touchStartPoint=t?{x:t.clientX,y:t.clientY,time:Date.now(),selection:String(window.getSelection()?.toString()||"")}:null;
+ if(!$ ("selectionPopup").contains(e.target)&&!e.target.closest(".textLayer"))$("selectionPopup").hidden=true;
+},{passive:true});
+function wordRangeAtPoint(x,y){
+ let range=null;
+ if(document.caretPositionFromPoint){const pos=document.caretPositionFromPoint(x,y);if(pos){range=document.createRange();range.setStart(pos.offsetNode,pos.offset);range.collapse(true);}}
+ else if(document.caretRangeFromPoint){range=document.caretRangeFromPoint(x,y);}
+ if(!range||!rangeIsInPdf(range))return null;
+ const node=range.startContainer;
+ if(node.nodeType!==Node.TEXT_NODE)return null;
+ const value=node.textContent||"";let offset=range.startOffset;
+ if(!value.length)return null;
+ if(offset===value.length)offset=Math.max(0,offset-1);
+ const isWord=ch=>/[\p{L}\p{N}_'-]/u.test(ch);
+ if(!isWord(value[offset])&&offset>0&&isWord(value[offset-1]))offset--;
+ if(!isWord(value[offset]))return null;
+ let a=offset,b=offset+1;while(a>0&&isWord(value[a-1]))a--;while(b<value.length&&isWord(value[b]))b++;
+ const word=document.createRange();word.setStart(node,a);word.setEnd(node,b);return word;
+}
+document.addEventListener("touchend",e=>{
+ const touch=e.changedTouches?.[0];const point=touchStartPoint;touchStartPoint=null;
+ // iPadOS perlu waktu menyelesaikan pemilihan teks/handle sentuh sebelum Selection dibaca.
+ setTimeout(()=>{
+   const range=selectedRange();const text=window.getSelection()?.toString()||"";
+   if(range&&rangeIsInPdf(range)&&text.trim()&&text.trim()!==point?.selection.trim()){
+     commitSelection(range,text);return;
+   }
+   // Ketukan singkat pada kata: pilih satu kata di bawah jari sebagai bantuan untuk iPad.
+   if(point&&Date.now()-point.time<700&&touch){
+     const wordRange=wordRangeAtPoint(touch.clientX,touch.clientY);
+     if(wordRange){
+       const sel=window.getSelection();sel?.removeAllRanges();sel?.addRange(wordRange);
+       commitSelection(wordRange,wordRange.toString());
+     }
+   }
+ },320);
+},{passive:true});
+document.addEventListener("mousedown",e=>{
+ if(!$ ("selectionPopup").contains(e.target)&&!e.target.closest(".textLayer"))$("selectionPopup").hidden=true;
+});
 $("popupOpenPanel").addEventListener("click",()=>{document.querySelector('[data-tab="translate"]').click();$("selectionPopup").hidden=true;});
 async function myMemory(text,s){
  if(s.source==="auto")throw new Error("Pilih bahasa sumber di Pengaturan (contoh: Inggris).");
