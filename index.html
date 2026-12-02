@@ -35,6 +35,23 @@
    <label for="source">Bahasa sumber</label><select id="source"><option value="en">Inggris</option><option value="id">Indonesia</option><option value="es">Spanyol</option><option value="fr">Prancis</option><option value="de">Jerman</option><option value="it">Italia</option><option value="pt">Portugis</option><option value="ru">Rusia</option><option value="ja">Jepang</option><option value="zh-CN">Mandarin</option></select>
    <label for="target">Terjemahkan ke</label><select id="target"><option value="id">Bahasa Indonesia</option><option value="en">Inggris</option><option value="es">Spanyol</option><option value="fr">Prancis</option><option value="de">Jerman</option><option value="it">Italia</option><option value="pt">Portugis</option><option value="ru">Rusia</option><option value="ja">Jepang</option><option value="zh-CN">Mandarin</option></select>
    <label for="provider">Layanan terjemahan</label><select id="provider"><option value="mymemory">MyMemory (tanpa API key, ada batas)</option><option value="libretranslate">LibreTranslate publik (bisa tidak tersedia)</option></select>
+   <div class="settings-divider"></div>
+   <h2>Mode pembacaan PDF</h2>
+   <label for="readerMode">Mode kompatibilitas teks</label>
+   <select id="readerMode">
+    <option value="hybrid">Hybrid (PDF.js + OCR otomatis)</option>
+    <option value="native">PDF.js saja (teks digital)</option>
+    <option value="ocr">OCR paksa (semua halaman)</option>
+   </select>
+   <label for="ocrLanguages">Bahasa OCR</label>
+   <select id="ocrLanguages">
+    <option value="eng+ind">Inggris + Indonesia</option>
+    <option value="eng">Inggris</option>
+    <option value="ind">Indonesia</option>
+   </select>
+   <button id="ocrCurrentPage" class="secondary full" type="button">Jalankan OCR halaman ini</button>
+   <progress id="ocrProgress" max="1" value="0" hidden></progress>
+   <p class="hint">Mode Hybrid memakai teks PDF.js bila tersedia. Jika halaman berupa gambar atau teks digitalnya hampir tidak ada, OCR akan mengenali kata dan posisi teks. OCR pertama kali membutuhkan internet untuk mengunduh mesin dan data bahasa.</p>
    <button id="saveSettings" class="primary full">Simpan pengaturan</button>
    <p class="hint">Teks yang dipilih dikirim ke penyedia terjemahan pihak ketiga. Jangan kirim teks rahasia. Penyimpanan lokal tidak otomatis tersinkron antara iPad dan Mac.</p>
   </section>
@@ -45,5 +62,7 @@
  <div id="popupTranslation" class="popup-translation">Menerjemahkan…</div>
  <button id="popupOpenPanel" class="popup-link">Lihat detail di panel</button>
 </div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script><script src="app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="app.js"></script>
 </body></html>

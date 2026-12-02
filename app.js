@@ -17,7 +17,7 @@ async function openFile(file){
  const last=loadObj("pdftr-lastpages",{});currentPage=Math.min(Math.max(1,last[fileKey]||1),pdfDoc.numPages);await renderPage(currentPage);
  }catch(e){console.error(e);alert("PDF tidak dapat dibuka. Coba file PDF lain.");}
 }
-async function renderPage(n){
+async function renderPage(n,forceOcr=false){
  if(!pdfDoc)return;currentPage=n;
  const page=await pdfDoc.getPage(n),viewport=page.getViewport({scale});
  const wrap=document.createElement("div");wrap.className="page-wrap";wrap.style.width=viewport.width+"px";
@@ -189,7 +189,22 @@ function card(item,isFav){const d=document.createElement("div");d.className="sav
 function renderFavorites(){const root=$("favoritesList");root.replaceChildren();const items=loadObj("pdftr-favorites",[]);if(!items.length){root.textContent="Belum ada kosakata favorit.";return;}items.forEach(x=>root.appendChild(card(x,true)));}
 function renderHistory(){const root=$("historyList");root.replaceChildren();const items=loadObj("pdftr-history",[]);if(!items.length){root.textContent="Belum ada riwayat terjemahan.";return;}items.forEach(x=>root.appendChild(card(x,false)));}
 $("clearHistory").addEventListener("click",()=>{if(confirm("Hapus seluruh riwayat?")){saveObj("pdftr-history",[]);renderHistory();}});
-$("saveSettings").addEventListener("click",()=>{saveObj("pdftr-settings",{source:$("source").value,target:$("target").value,provider:$("provider").value});status("Pengaturan tersimpan.");});
-function loadSettingsUI(){const s=settings();$("source").value=s.source;$("target").value=s.target;$("provider").value=s.provider;}
+$("saveSettings").addEventListener("click",()=>{
+ const old=settings();
+ const next={source:$("source").value,target:$("target").value,provider:$("provider").value,readerMode:$("readerMode").value,ocrLanguages:$("ocrLanguages").value};
+ saveObj("pdftr-settings",next);
+ if(old.ocrLanguages!==next.ocrLanguages)ocrWorkerPromise=null;
+ status("Pengaturan tersimpan. Mode pembacaan akan digunakan saat halaman berikutnya dimuat.");
+ if(pdfDoc)renderPage(currentPage);
+});
+$("ocrCurrentPage").addEventListener("click",()=>{
+ if(!pdfDoc){status("Buka PDF terlebih dahulu.");return;}
+ renderPage(currentPage,true);
+});
+function loadSettingsUI(){
+ const s=settings();
+ $("source").value=s.source;$("target").value=s.target;$("provider").value=s.provider;
+ $("readerMode").value=s.readerMode||"hybrid";$("ocrLanguages").value=s.ocrLanguages||"eng+ind";
+}
 loadSettingsUI();renderFavorites();renderHistory();
 if("serviceWorker" in navigator && location.protocol.startsWith("http"))window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
